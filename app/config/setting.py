@@ -36,3 +36,19 @@ SIZE_DEFAULT = 10
 
 # 登录类型(站内)
 CLINET_INNER_TYPES = (ClientTypeEnum.USERNAME, ClientTypeEnum.EMAIL, ClientTypeEnum.MOBILE)
+
+# ===== 缓存配置 =====
+# 总开关; 为 False 或 REDIS_URL 为空时, 所有缓存操作退化为直读数据库
+CACHE_ENABLED = True
+# Key 前缀(避免与同一 Redis 库里其他应用的 key 冲突)
+CACHE_KEY_PREFIX = 'mini-shop:'
+# 连接与读写超时(秒), 故意设得很短: 缓存不可用时不能拖慢请求
+CACHE_SOCKET_CONNECT_TIMEOUT = 0.2
+CACHE_SOCKET_TIMEOUT = 0.2
+# 各类数据的 TTL(秒), 与任务书要求的 TTL 一一对应
+CACHE_TTL_PRODUCT_LIST = 5 * 60           # 商品列表: 5 分钟
+CACHE_TTL_PRODUCT_DETAIL = 10 * 60        # 商品详情: 10 分钟
+CACHE_TTL_CATEGORY = 30 * 60              # 分类及层级: 30 分钟
+CACHE_TTL_BANNER = 15 * 60                # 轮播图: 15 分钟
+CACHE_TTL_USER = 60 * 60                  # 用户数据: 1 小时
+CACHE_TTL_HOT_PRODUCT = 60 * 60           # 热门商品: 更长的 TTL

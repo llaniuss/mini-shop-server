@@ -64,6 +64,7 @@ def register_plugin(app):
     apply_json_encoder(app)  # JSON序列化
     apply_cors(app)  # 应用跨域扩展，使项目支持请求跨域
     connect_db(app)  # 连接数据库
+    apply_cache(app)  # 初始化缓存模块(只读配置,不连接 Redis)
     handle_error(app)  # 统一处理异常
 
     # Debug模式(以下为非必选应用，且用户不可见)
@@ -90,6 +91,24 @@ def connect_db(app):
     #  初始化使用
     with app.app_context():  # 手动将app推入栈
         db.create_all()  # 首次模型映射(ORM ==> SQL),若无则建表
+
+
+def apply_cache(app):
+    """初始化缓存模块。
+
+    只读取配置并把 CACHE_ENABLED 归一化到 app.config，**不**建立任何 Redis 连接：
+    Redis 是可选依赖，应用必须能在其不可用时正常启动。真正的懒连接发生在
+    第一次缓存操作时，失败也会被上层以 fail-open 捕获。
+    """
+    from app.core import cache as cache_module
+
+    enabled = bool(app.config.get('CACHE_ENABLED')) and bool(app.config.get('REDIS_URL'))
+    app.config['CACHE_ENABLED'] = enabled
+    if not enabled:
+        app.logger.debug('cache disabled: REDIS_URL missing or CACHE_ENABLED is false')
+    # 只登记可用状态查询函数，不触发连接
+    app.extensions['cache'] = cache_module
+    return cache_module
 
 
 def handle_error(app):

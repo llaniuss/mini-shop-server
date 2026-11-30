@@ -20,6 +20,15 @@ services:
       timeout: 5s
       retries: 10
 
+  redis:
+    image: redis:7-alpine
+    container_name: mini-shop-cache
+    restart: unless-stopped
+    # 缓存是易失数据, 不挂载持久化卷; 关闭 RDB/AOF 以减少磁盘写入
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports:
+      - "6379:6379"
+
   app:
     build: .
     container_name: mini-shop-app
@@ -30,6 +39,8 @@ services:
     environment:
       SECRET_KEY: "docker-quick-start-secret-key"
       SQLALCHEMY_DATABASE_URI: "postgresql+pg8000://postgres:postgres123@db:5432/zerd"
+      # 缓存配置(可选): Redis 不可用时应用继续只读数据库
+      REDIS_URL: "redis://redis:6379/0"
       # 微信小程序相关配置(可选，本地联调可留空)
       # APP_ID: "your-app-id"
       # APP_SECRET: "your-app-secret"

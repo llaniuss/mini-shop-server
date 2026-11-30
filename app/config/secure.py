@@ -18,6 +18,9 @@ SQLALCHEMY_DATABASE_URI = os.environ.get('SQLALCHEMY_DATABASE_URI')
 SQLALCHEMY_ENCODING = 'utf-8'
 SQLALCHEMY_TRACK_MODIFICATIONS = False  # 屏蔽 sql alchemy 的 FSADeprecationWarning
 
+# Redis 缓存配置(缺省为空, 此时缓存自动关闭, 应用继续只读数据库)
+REDIS_URL = os.environ.get('REDIS_URL')
+
 # 微信·小程序
 APP_ID = os.environ.get('APP_ID')
 APP_SECRET = os.environ.get('APP_SECRET')
