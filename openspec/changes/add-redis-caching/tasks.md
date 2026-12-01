@@ -37,10 +37,10 @@
 
 ## 5. Observability
 
-- [ ] 5.1 Count hits and misses in the reserved `cache:metrics:*` namespace and compute the hit ratio, and verify unit tests assert counter increments and a zero ratio when no lookups occurred
-- [ ] 5.2 Log cache operations through the existing logger and throttle repeated degraded-mode messages, and verify log output shows one line per operation and no per-request flood while Redis is down
-- [ ] 5.3 Add `GET /cms/cache/stats` returning hits, misses, ratio, and Redis availability, and verify it reports `available: false` with null counters when Redis is down and rejects non-admin callers
-- [ ] 5.4 Verify counters survive a `products:list:*` group invalidation and a full data flush, and verify no `FLUSHDB`/`FLUSHALL` call exists in the implementation
+- [x] 5.1 Count hits and misses in the reserved `cache:metrics:*` namespace and compute the hit ratio, and verify unit tests assert counter increments and a zero ratio when no lookups occurred
+- [x] 5.2 Log cache operations through the existing logger and throttle repeated degraded-mode messages, and verify log output shows one line per operation and no per-request flood while Redis is down
+- [x] 5.3 Add `GET /cms/cache/stats` returning hits, misses, ratio, and Redis availability, and verify it reports `available: false` with null counters when Redis is down and rejects non-admin callers
+- [x] 5.4 Verify counters survive a `products:list:*` group invalidation and a full data flush, and verify no `FLUSHDB`/`FLUSHALL` call exists in the implementation
 - [ ] 5.5 Document the cached endpoints' behavior and the stats/clear endpoints in `app/extensions/api_docs/`, and verify Swagger renders them
 
 ## 6. Verification

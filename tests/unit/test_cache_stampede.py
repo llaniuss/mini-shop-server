@@ -78,6 +78,17 @@ class FakeRedis:
                 removed += 1
         return removed
 
+    def incr(self, key):
+        self.commands.append(('incr', key))
+        self._maybe_fail()
+        self.store[key] = str(int(self.store.get(key, 0)) + 1)
+        return int(self.store[key])
+
+    def mget(self, *keys):
+        self.commands.append(('mget',) + tuple(keys))
+        self._maybe_fail()
+        return [self.store.get(key) for key in keys]
+
     def eval(self, script, numkeys, key, token):
         self.commands.append(('eval', key, token))
         if self.fail_release:
@@ -270,7 +281,8 @@ def test_lock_is_released_even_when_producer_raises(app, client):
 
     # finally 必须放锁，否则该 key 会被堵到 TTL 结束
     assert cm.lock_key(key) not in client.store
-    assert client.store == {}
+    # 失败时不应写入数据条目（指标计数器不属于数据缓存）
+    assert key not in client.store
 
 
 def test_lock_is_released_when_cache_write_fails(app, client):

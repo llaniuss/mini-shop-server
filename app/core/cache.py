@@ -60,6 +60,21 @@ def _resolve_app(app=None):
         return None
 
 
+def _log(app, level, message):
+    """通过应用自己的 logger 记录；logger 缺失或出错都不影响缓存操作。
+
+    只记录操作与结果，绝不打印缓存值本身（可能含用户数据）。
+    """
+    app = _resolve_app(app)
+    logger = getattr(app, 'logger', None) if app is not None else None
+    if logger is None:
+        return
+    try:
+        getattr(logger, level)(message)
+    except Exception:
+        pass
+
+
 def _get_state(app, create=False):
     """返回该应用的缓存运行时状态字典。
 
@@ -246,11 +261,119 @@ def _loads(text):
 # ── 底层操作（fail-open） ─────────────────────────────────────────────
 
 def _mark_ok(app):
+    state = _get_state(_resolve_app(app))
+    was_down = bool(state and state.get('available') is False)
     set_available(True, app)
+    # 只在「由不可用恢复为可用」时记一条，避免每个请求刷屏
+    if was_down:
+        _log(app, 'info', 'redis cache connection recovered')
 
 
 def _mark_failed(app):
+    state = _get_state(_resolve_app(app))
+    was_ok = bool(state and state.get('available') is not False)
     set_available(False, app)
+    if was_ok:
+        _log(app, 'warning', 'redis cache unavailable: degrading to database reads')
+
+
+# ── 缓存指标(命中/未命中) ────────────────────────────────────────────
+#
+# 指标放在保留命名空间 METRICS_PREFIX 下，同时带上本应用的 CACHE_KEY_PREFIX，
+# 因此：
+#   mini-shop:cache:metrics:hits / mini-shop:cache:metrics:misses
+# 这既保证「数据 key 前缀 / DATA_PREFIXES 都不会匹配到它」（flush_data_cache 与
+# 分组失效只删 products:/categories:/banners:/user:），也保证多应用隔离。
+# 任何清缓存操作都不会删指标，也绝不使用 FLUSHDB / FLUSHALL。
+
+METRICS_PREFIX = 'cache:metrics:'
+METRIC_HITS = 'hits'
+METRIC_MISSES = 'misses'
+
+
+def metrics_key(name, app=None) -> str:
+    """返回某个指标计数器的完整 key（含应用前缀，保证多应用隔离）。"""
+    return cache_prefix(app) + METRICS_PREFIX + name
+
+
+def record_lookup(hit, app=None):
+    """记录一次「应用级」缓存查询：命中 +1 或未命中 +1；best-effort，绝不抛出。
+
+    只在真正的业务查询点调用（见 record_cache_lookup），不要放进 _get_raw：
+    击穿保护会为同一个逻辑查询重复读取缓存，放底层会重复计数。
+    """
+    app = _resolve_app(app)
+    client = get_client(app)
+    if client is None:
+        # 缓存关闭 / Redis 不可用：不是普通的未命中，不计数
+        return
+    if app is None:
+        # 没有应用上下文就没有命名空间可言；静默跳过（纯库环境仍可用）
+        return
+    state = _get_state(app, create=True)
+    if state is None:
+        return
+    key = metrics_key(METRIC_HITS if hit else METRIC_MISSES, app)
+    try:
+        client.incr(key)
+    except Exception:
+        # 指标写失败不能影响缓存读写；只在状态变化时记一条
+        if not state.get('metrics_degraded'):
+            state['metrics_degraded'] = True
+            _log(app, 'warning', 'cache metrics unavailable: counting disabled')
+        return
+    _mark_ok(app)  # incr 成功说明 Redis 可用
+    if state.pop('metrics_degraded', None):
+        _log(app, 'info', 'cache metrics recovered')
+
+
+def record_cache_lookup(hit, app=None):
+    """记录一次逻辑查询，并在可用时写一条 hit/miss 日志。
+
+    这是应用层的唯一计数入口：cached_json / @cached 每次调用恰好走一次。
+    """
+    record_lookup(hit, app)
+    if hit:
+        _log(app, 'debug', 'cache hit')
+    else:
+        _log(app, 'debug', 'cache miss')
+
+
+def read_metrics(app=None):
+    """读取 hits / misses / total / hit_rate；不可用时返回 None（不伪造 0）。"""
+    app = _resolve_app(app)
+    client = get_client(app)
+    if client is None:
+        return None
+    try:
+        values = client.mget(metrics_key(METRIC_HITS, app),
+                             metrics_key(METRIC_MISSES, app))
+    except Exception:
+        _mark_failed(app)
+        return None
+    _mark_ok(app)
+    hits, misses = [int(v or 0) for v in (values or [0, 0])][:2]
+    total = hits + misses
+    return {
+        'hits': hits,
+        'misses': misses,
+        'total': total,
+        'hit_rate': (hits / total) if total else 0.0,
+    }
+
+
+def reset_metrics(app=None) -> int:
+    """显式重置指标；**不**属于普通的清缓存流程，仅由 CMS 主动调用。"""
+    app = _resolve_app(app)
+    client = get_client(app)
+    if client is None:
+        return 0
+    try:
+        return int(client.delete(metrics_key(METRIC_HITS, app),
+                                 metrics_key(METRIC_MISSES, app)) or 0)
+    except Exception:
+        _mark_failed(app)
+        return 0
 
 
 def _get_raw(key, app=None):
@@ -483,6 +606,9 @@ def _wait_for_value(key, wait, poll, app=None):
 def load_with_stampede_guard(key, ttl, compute, app=None):
     """读取缓存；未命中时只让一个请求重建，其余等待或降级自算。
 
+    这是「一次逻辑查询」的计数点：无论下面重查几次缓存、锁轮询多久，
+    一次调用最多只记一次 hit 或 miss。Redis 不可用导致的降级不计 miss。
+
     :param key: 完整缓存 key
     :param ttl: 写入缓存时的过期秒数
     :param compute: 无参可调用对象，返回「可直接写入缓存的 JSON 兼容值」
@@ -492,7 +618,12 @@ def load_with_stampede_guard(key, ttl, compute, app=None):
 
     found, value = _get_raw(key, app)
     if found:
+        record_cache_lookup(True, app)
         return value
+
+    # 缓存未命中；若此刻 Redis 本身就不可用，则属于降级读取，不计 miss
+    if is_available(app):
+        record_cache_lookup(False, app)
 
     status, token = try_acquire_lock(key, app=app)
 

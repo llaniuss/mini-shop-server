@@ -60,6 +60,17 @@ class FakeRedis:
         self.ttls[key] = ttl
         return True
 
+    def incr(self, key):
+        self.commands.append(('incr', key))
+        self._fail()
+        self.store[key] = str(int(self.store.get(key, 0)) + 1)
+        return int(self.store[key])
+
+    def mget(self, *keys):
+        self.commands.append(('mget',) + tuple(keys))
+        self._fail()
+        return [self.store.get(key) for key in keys]
+
     def eval(self, script, numkeys, key, token):
         self.commands.append(('eval', key, token))
         self._fail()
@@ -219,7 +230,8 @@ def test_cached_json_does_not_cache_404(app, client):
 
     with pytest.raises(NotFoundLike):
         cm.cached_json(key, 600, producer, app=app)
-    assert client.store == {}
+    # 404 不写入数据条目（命中/未命中指标不属于数据缓存）
+    assert key not in client.store
 
 
 def test_cached_json_recovers_after_redis_returns(app, client):

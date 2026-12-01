@@ -55,6 +55,17 @@ class FakeRedis:
         self.store[key] = value
         return True
 
+    def incr(self, key):
+        self.commands.append(('incr', key))
+        self._fail()
+        self.store[key] = str(int(self.store.get(key, 0)) + 1)
+        return int(self.store[key])
+
+    def mget(self, *keys):
+        self.commands.append(('mget',) + tuple(keys))
+        self._fail()
+        return [self.store.get(key) for key in keys]
+
     def eval(self, script, numkeys, key, token):
         self.commands.append(('eval', key, token))
         self._fail()
