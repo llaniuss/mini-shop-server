@@ -49,10 +49,14 @@ class FakeRedis:
         self._maybe_fail()
         return self.store.get(key)
 
-    def set(self, key, value):
-        self.commands.append(('set', key))
+    def set(self, key, value, nx=False, ex=None):
+        self.commands.append(('set', key, nx, ex))
         self._maybe_fail()
+        if nx and key in self.store:
+            return None
         self.store[key] = value
+        if ex is not None:
+            self.ttls[key] = int(ex)
         return True
 
     def setex(self, key, ttl, value):
@@ -72,6 +76,14 @@ class FakeRedis:
                 self.ttls.pop(key, None)
                 removed += 1
         return removed
+
+    def eval(self, script, numkeys, key, token):
+        self.commands.append(('eval', key, token))
+        self._maybe_fail()
+        if self.store.get(key) == token:
+            del self.store[key]
+            return 1
+        return 0
 
     def expire(self, key, ttl):
         self.commands.append(('expire', key, ttl))

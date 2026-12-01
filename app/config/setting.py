@@ -52,3 +52,7 @@ CACHE_TTL_CATEGORY = 30 * 60              # 分类及层级: 30 分钟
 CACHE_TTL_BANNER = 15 * 60                # 轮播图: 15 分钟
 CACHE_TTL_USER = 60 * 60                  # 用户数据: 1 小时
 CACHE_TTL_HOT_PRODUCT = 60 * 60           # 热门商品: 更长的 TTL
+# 击穿保护(同一 key 同时只让一个请求重建)
+CACHE_LOCK_TTL = 5                        # 锁的存活秒数; 持有者崩溃后会自动过期
+CACHE_LOCK_WAIT = 1.0                     # 未抢到锁的请求最多等待几秒
+CACHE_LOCK_POLL = 0.05                    # 等待期间轮询缓存结果的间隔(秒)

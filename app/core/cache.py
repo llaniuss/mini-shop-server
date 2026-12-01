@@ -14,6 +14,14 @@
   - Deterministic, namespace-isolated, escaped key generation.
   - Fail-open: every operation degrades to a safe value if Redis errors.
 
+  Stage 5A — cache stampede protection:
+  - A short-lived distributed lock (``SET NX EX``) lets one request rebuild an
+    expired entry while others wait briefly for it to appear.
+  - The lock carries a unique owner token and is released in ``finally`` only
+    when that token still matches (checked by an atomic Lua script).
+  - Fail-open applies here too: if the lock cannot be taken because Redis is
+    down, the caller proceeds to compute instead of raising.
+
   Client, config signature and availability are stored per Flask application in
   ``app.extensions['redis_cache']`` so that several app instances with different
   configurations can coexist in one process without sharing state.
@@ -21,6 +29,8 @@
 from __future__ import annotations
 
 import json
+import time
+import uuid
 from functools import wraps
 from urllib.parse import quote
 
@@ -361,6 +371,159 @@ def cache_flush(app=None) -> int:
     return cache_delete_pattern('*', app=app)
 
 
+# ── 缓存击穿(stampede)保护 ───────────────────────────────────────────
+#
+# 缓存过期瞬间可能有多个请求同时未命中，若都去查库就会压垮数据库。
+# 这里用一把短命的 Redis 分布式锁：只有抢到锁的请求负责重建，其余请求
+# 在有限时间内轮询等待结果出现；等不到就自己算一份，但**不写缓存**，
+# 避免覆盖锁持有者即将写入（或刚刚写入）的条目。
+
+# 释放锁必须是「比对 token 后删除」，否则会误删别人的锁。用 Lua 保证原子性：
+# GET 与 DEL 之间不会被其他客户端的写入打断。
+_RELEASE_LOCK_SCRIPT = """
+if redis.call('get', KEYS[1]) == ARGV[1] then
+    return redis.call('del', KEYS[1])
+end
+return 0
+"""
+
+# 锁的三个状态；用字符串而非布尔值，才能区分「别人持有」与「Redis 不可用」。
+LOCK_ACQUIRED = 'acquired'
+LOCK_BUSY = 'busy'
+LOCK_UNAVAILABLE = 'unavailable'
+
+
+def lock_key(key: str) -> str:
+    """返回某个缓存条目对应的锁 key。
+
+    后缀 `:lock` 落在同一个数据前缀下，因此分组失效时锁会一起清掉；
+    锁是短命的，即使残留也会因 TTL 自动释放。
+    """
+    return key + ':lock'
+
+
+def _lock_config(app):
+    """读取锁相关配置；app 缺失或配置缺省时给保守的默认值。"""
+    config = getattr(app, 'config', None) or {}
+    return (
+        int(config.get('CACHE_LOCK_TTL', 5)),
+        float(config.get('CACHE_LOCK_WAIT', 1.0)),
+        float(config.get('CACHE_LOCK_POLL', 0.05)),
+    )
+
+
+def new_lock_token() -> str:
+    """生成锁持有者的唯一令牌，保证不同请求/进程不会互相误删锁。"""
+    return uuid.uuid4().hex
+
+
+def try_acquire_lock(key, token=None, ttl=None, app=None):
+    """尝试获取锁，返回 (状态, token)。
+
+    状态取值见 LOCK_* 常量：
+    - LOCK_ACQUIRED: 本请求拿到锁，调用方必须在 finally 中释放；
+    - LOCK_BUSY: 锁被其他请求持有；
+    - LOCK_UNAVAILABLE: 客户端不可用或 Redis 报错（fail-open，不抛异常）。
+
+    ``SET key token NX EX ttl`` 是原子操作，且 EX 保证持有者崩溃后锁会自动过期。
+    """
+    app = _resolve_app(app)
+    token = token or new_lock_token()
+    client = get_client(app)
+    if client is None:
+        return LOCK_UNAVAILABLE, token
+
+    _ttl, _wait, _poll = _lock_config(app)
+    ttl = int(ttl if ttl is not None else _ttl)
+    try:
+        acquired = client.set(lock_key(key), token, nx=True, ex=ttl)
+    except Exception:
+        _mark_failed(app)
+        return LOCK_UNAVAILABLE, token
+    _mark_ok(app)
+    return (LOCK_ACQUIRED if acquired else LOCK_BUSY), token
+
+
+def release_lock(key, token, app=None) -> bool:
+    """仅当 token 仍是锁的持有者时才删除；任何异常都吞掉并返回 False。"""
+    app = _resolve_app(app)
+    client = get_client(app)
+    if client is None or not token:
+        return False
+    try:
+        released = client.eval(_RELEASE_LOCK_SCRIPT, 1, lock_key(key), token)
+    except Exception:
+        _mark_failed(app)
+        return False
+    _mark_ok(app)
+    return bool(released)
+
+
+def _wait_for_value(key, wait, poll, app=None):
+    """在 wait 秒内轮询缓存，直到出现值；返回 (found, value)。
+
+    等待期间 Redis 出错会直接返回未命中，由调用方回退到本地计算。
+    """
+    deadline = time.monotonic() + max(float(wait), 0.0)
+    poll = max(float(poll), 0.0)
+    while True:
+        found, value = _get_raw(key, app)
+        if found:
+            return True, value
+        # 等待途中 Redis 变得不可用就没必要继续等：立刻回退到本地计算
+        if not is_available(app):
+            return False, None
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False, None
+        # 等待时间比轮询间隔短时，只睡剩余的那一小段，避免多等
+        time.sleep(min(poll, remaining) if poll else remaining)
+
+
+def load_with_stampede_guard(key, ttl, compute, app=None):
+    """读取缓存；未命中时只让一个请求重建，其余等待或降级自算。
+
+    :param key: 完整缓存 key
+    :param ttl: 写入缓存时的过期秒数
+    :param compute: 无参可调用对象，返回「可直接写入缓存的 JSON 兼容值」
+    :param app: 可选的 Flask app
+    """
+    app = _resolve_app(app)
+
+    found, value = _get_raw(key, app)
+    if found:
+        return value
+
+    status, token = try_acquire_lock(key, app=app)
+
+    if status == LOCK_ACQUIRED:
+        try:
+            # 抢锁期间可能已有其他请求写完，再查一次避免重复计算
+            found, value = _get_raw(key, app)
+            if found:
+                return value
+            result = compute()
+            cache_set(key, result, ttl=ttl, app=app)
+            return result
+        finally:
+            # 无论成功、抛异常还是序列化失败都要放锁
+            release_lock(key, token, app=app)
+
+    if status == LOCK_BUSY:
+        _ttl, wait, poll = _lock_config(app)
+        found, value = _wait_for_value(key, wait, poll, app=app)
+        if found:
+            return value
+        # 等待超时：自己算一份返回，但**不写缓存**，
+        # 以免覆盖锁持有者正在生成或刚生成的结果。
+        return compute()
+
+    # Redis 不可用：退化为直读数据源，行为与未接入缓存时一致
+    result = compute()
+    cache_set(key, result, ttl=ttl, app=app)
+    return result
+
+
 # ── 缓存失效 ──────────────────────────────────────────────────────────
 
 # 数据类缓存的四种前缀（不含 CACHE_KEY_PREFIX 与尾部通配符）。
@@ -478,17 +641,18 @@ def serialize_payload(obj):
 def cached_json(key, ttl, producer, app=None):
     """读取/写入 JSON 负载；未命中或 Redis 不可用时调用 producer。
 
+    未命中时由 load_with_stampede_guard 保证只有一个请求重建同一条目。
+    缓存不可写（如 producer 抛 404）时仍然正常返回，且不留下条目。
+
     :param key: 已构造好的完整 key（调用方负责带上 host / 分页 / 用户等维度）
     :param ttl: 过期秒数
     :param producer: 无参可调用对象，返回待缓存对象（ORM 或普通结构均可）
     """
-    found, value = _get_raw(key, app)
-    if found:
-        return value
-    result = serialize_payload(producer())
-    # 序列化失败（不可编码）时仍返回结果，只是不写缓存
-    cache_set(key, result, ttl=ttl, app=app)
-    return result
+    return load_with_stampede_guard(
+        key, ttl,
+        lambda: serialize_payload(producer()),
+        app=app,
+    )
 
 
 # ── @cached 装饰器 ────────────────────────────────────────────────────
@@ -514,13 +678,8 @@ def cached(ttl=300, key=None, key_builder=None, include_args=True):
                 suffix = ''
             full_key = make_key(prefix, suffix) if suffix else make_key(prefix)
 
-            found, value = _get_raw(full_key)
-            if found:
-                return value
-
-            result = func(*args, **kwargs)
-            cache_set(full_key, result, ttl=ttl)
-            return result
+            # 与 cached_json 共用同一套击穿保护：同一个 key 同时只重建一次
+            return load_with_stampede_guard(full_key, ttl, lambda: func(*args, **kwargs))
 
         return wrapper
 

@@ -45,9 +45,11 @@ class FakeRedis:
         self._fail()
         return self.store.get(key)
 
-    def set(self, key, value):
+    def set(self, key, value, nx=False, ex=None):
         self.commands.append(('set', key))
         self._fail()
+        if nx and key in self.store:
+            return None
         self.store[key] = value
         return True
 
@@ -57,6 +59,14 @@ class FakeRedis:
         self.store[key] = value
         self.ttls[key] = ttl
         return True
+
+    def eval(self, script, numkeys, key, token):
+        self.commands.append(('eval', key, token))
+        self._fail()
+        if self.store.get(key) == token:
+            del self.store[key]
+            return 1
+        return 0
 
     def delete(self, *keys):
         self.commands.append(('delete',) + keys)
