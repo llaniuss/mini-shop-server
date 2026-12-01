@@ -13,7 +13,7 @@
 - [ ] 2.2 Implement fail-open behavior (catch Redis errors, return miss/no-op, log state changes once) and verify unit tests using a stub client that raises on every call still return results and never raise
 - [ ] 2.3 Implement `@cached` with explicit key prefix and argument-derived key, and verify unit tests prove a miss executes once and a hit does not execute
 - [x] 2.4 Implement stampede protection with a short Redis lock, token-checked release in `finally`, and stale/retry fallback, and verify tests cover concurrent access producing one recomputation and lock release after an exception
-- [ ] 2.5 Add `apply_cache(app)` registration in `app/__init__.py::register_plugin` (no Redis ping required for startup) and add cache warming for first product pages, categories, and active banner, and verify that with Redis unreachable `create_app()` still succeeds
+- [x] 2.5 Add `apply_cache(app)` registration in `app/__init__.py::register_plugin` (no Redis ping required for startup) and add cache warming for first product pages, categories, and active banner, and verify that with Redis unreachable `create_app()` still succeeds
 - [ ] 2.6 Convert `app/libs/limiter.py` into a shim that imports and re-exports `cached` from `app/core/cache.py` while preserving the legacy `cached(timeout=5*60, key='cached_{}_{}')` signature, and verify `from app.libs.limiter import cached` still imports and delegates to the core implementation with no duplicated cache logic
 
 ## 3. Cached read paths

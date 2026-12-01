@@ -65,6 +65,7 @@ def register_plugin(app):
     apply_cors(app)  # 应用跨域扩展，使项目支持请求跨域
     connect_db(app)  # 连接数据库
     apply_cache(app)  # 初始化缓存模块(只读配置,不连接 Redis)
+    apply_cache_warming(app)  # 登记首次请求前的缓存预热(失败不影响启动)
     handle_error(app)  # 统一处理异常
 
     # Debug模式(以下为非必选应用，且用户不可见)
@@ -109,6 +110,32 @@ def apply_cache(app):
     # 只登记可用状态查询函数，不触发连接
     app.extensions['cache'] = cache_module
     return cache_module
+
+
+def apply_cache_warming(app):
+    """登记「首次请求前预热缓存」的钩子。
+
+    为什么用 before_first_request 而不是在 create_app() 里直接预热：
+    - 项目锁定的 Flask 2.0.3 中 before_first_request 尚未废弃（3.0 才移除），
+      它保证每个 app 实例在第一个真实请求前恰好执行一次；
+    - 预热需要发起真实请求才能拿到 request.host_url，在 create_app() 阶段
+      还没有任何请求上下文，只能靠猜测 host —— 那会写出永远命中不了的 key；
+    - 放在首次请求时执行，可以避免拖慢 CI / 测试 / 多 worker 的启动，
+      也不需要在导入期做副作用或起后台线程。
+
+    warmup 模块自身再做一次「每实例只跑一次」的幂等保护，即使其他调用路径
+    触发了预热也不会重复查库。
+    """
+    from app.core import warmup
+
+    @app.before_first_request
+    def _warm_cache_before_first_request():
+        try:
+            warmup.warm_cache(app)
+        except Exception:  # 预热绝不能影响首个请求
+            app.logger.warning('cache warming raised unexpectedly', exc_info=True)
+
+    return warmup
 
 
 def handle_error(app):

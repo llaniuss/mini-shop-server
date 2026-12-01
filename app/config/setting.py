@@ -3,6 +3,8 @@
   Created by Allen7D on 2018/4/2.
   Flask 对配置项的限制，你必须保证命名全都大写，才能注入到current_app.config中
 """
+import os
+
 from app.libs.enums import ClientTypeEnum
 
 __author__ = 'Allen7D'
@@ -56,3 +58,15 @@ CACHE_TTL_HOT_PRODUCT = 60 * 60           # 热门商品: 更长的 TTL
 CACHE_LOCK_TTL = 5                        # 锁的存活秒数; 持有者崩溃后会自动过期
 CACHE_LOCK_WAIT = 1.0                     # 未抢到锁的请求最多等待几秒
 CACHE_LOCK_POLL = 0.05                    # 等待期间轮询缓存结果的间隔(秒)
+# 启动预热(首次请求前执行一次, best-effort, 失败不影响服务)
+CACHE_WARM_ENABLED = os.environ.get('CACHE_WARM_ENABLED', 'true').lower() not in ('0', 'false', 'no', '')
+# 必须填写 Flask 实际看到的 request.host_url(含 scheme 与端口), 可带协议也可只写 host:port。
+# 缓存 key 与图片 URL 都按请求 host 区分, 因此 host 不一致的预热条目永远不会被命中。
+# 本项目未配置 ProxyFix: 即使有终止 TLS 的反向代理, Flask 看到的仍是 http://host:port。
+# 留空则跳过预热, 而不是写出一个没人会读的 host 条目。
+CACHE_WARM_HOST = os.environ.get('CACHE_WARM_HOST', '')
+# 预热边界: 最多预热多少个类别的商品列表第一页 / 多少个已存在的 banner
+# (Banner 模型没有 active/status 字段, 因此只能预热「已存在」的前 N 个, 无法挑选启用状态)
+CACHE_WARM_PRODUCT_PAGES = 1
+CACHE_WARM_CATEGORY_LIMIT = 10
+CACHE_WARM_BANNER_LIMIT = 5
