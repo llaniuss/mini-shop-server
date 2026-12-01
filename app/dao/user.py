@@ -2,7 +2,7 @@
 """
   Created by Allen7D on 2020/4/16.
 """
-from app.core.cache import cached_json, make_key, request_host
+from app.core.cache import cached_json, invalidate_user, make_key, request_host
 from app.core.db import db
 from app.libs.enums import ScopeEnum, ClientTypeEnum
 from app.models.user import User
@@ -28,6 +28,7 @@ class UserDao():
             with db.auto_commit():
                 for item in identity_list:
                     item.update(commit=False, password=new_password)
+        invalidate_user(uid)
 
     # 重置密码
     @staticmethod
@@ -42,6 +43,7 @@ class UserDao():
         with db.auto_commit():
             for item in identity_list:
                 item.update(commit=False, password=password)
+        invalidate_user(uid)
 
     # 站内注册(用户名、手机号、邮箱、密码)
     @staticmethod
@@ -116,6 +118,7 @@ class UserDao():
                 IdentityDao.update_identity(
                     commit=False, user_id=uid, identifier=item['identifier'], credential=credential, type=item['type']
                 )
+        invalidate_user(uid)
 
     # 更新头像
     @staticmethod
@@ -128,6 +131,7 @@ class UserDao():
         with db.auto_commit():
             user = User.get(id=id)
             user._avatar = avatar
+        invalidate_user(id)
 
     # 删除用户
     @staticmethod
@@ -136,12 +140,15 @@ class UserDao():
         with db.auto_commit():
             Identity.query.filter_by(user_id=user.id).delete(commit=False)
             user.delete(commit=False)
+        invalidate_user(uid)
 
     # 更换权限组
     @staticmethod
     def change_group(uid, group_id):
         user = User.get_or_404(id=uid)
         user.update(group_id=group_id)
+        # auth_scope 来自 group 表，会影响用户负载
+        invalidate_user(uid)
 
     # 获取用户列表
     @staticmethod

@@ -7,6 +7,7 @@ from flask import g
 
 from app.extensions.api_docs.redprint import Redprint
 from app.extensions.api_docs.v1 import address as api_doc
+from app.core.cache import invalidate_user
 from app.core.token_auth import auth
 from app.models.address import Address
 from app.dao.address import AddressDao
@@ -43,6 +44,8 @@ def create_address():
     '''新增「配送信息」'''
     address_info = CreateOrUpdateAddressValidator().get_data(as_dict=True)
     Address.create(user_id=g.user.id, **address_info)
+    # 新地址会出现在 GET /v1/user 的 address 字段中
+    invalidate_user(g.user.id)
     return Success(error_code=1)
 
 

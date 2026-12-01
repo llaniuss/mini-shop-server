@@ -5,7 +5,7 @@
 
 from sqlalchemy import desc, func
 
-from app.core.cache import cached_json, make_key, request_host
+from app.core.cache import cached_json, invalidate_products, make_key, request_host
 from app.core.db import db
 from app.models.product import Product
 from app.models.m2m import Product2Image, Order2Product
@@ -29,6 +29,8 @@ class ProductDao():
     def delete_product(id):
         product = Product.get_or_404(id=id)
         product.delete()
+        # 删除已完成 commit，此时失效才不会把回滚前的数据写回缓存
+        invalidate_products()
 
     # 获取最近上架的商品
     @staticmethod
@@ -171,3 +173,6 @@ class ProductDao():
                 # order向后移动(变大)
                 for obj in pending_reorder_list:
                     obj.update(commit=False, order=obj.order + 1)
+
+        # 两个分支都已提交，此时才失效；图片顺序只影响商品详情
+        invalidate_products()

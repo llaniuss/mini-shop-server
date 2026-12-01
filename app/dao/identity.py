@@ -5,6 +5,7 @@
 from sqlalchemy import func
 from flask import current_app
 
+from app.core.cache import invalidate_user
 from app.core.db import db
 from app.libs.enums import AtLeastEnum, ClientTypeEnum
 from app.models.user import User
@@ -49,6 +50,8 @@ class IdentityDao():
         # 第三方平台，则无需修改用户信息
         else:
             Identity.create(user_id=user_id, type=type, identifier=identifier)
+        # 用户名/手机号/邮箱都会出现在用户负载里
+        invalidate_user(user_id)
 
     # 更新身份
     @staticmethod
@@ -76,6 +79,7 @@ class IdentityDao():
                 user.save(commit=False)
             identity = Identity.get_or_404(user_id=user_id, type=type)
             identity.hard_delete(commit=False)  # 硬删除
+        invalidate_user(user_id)
 
     # 获取加密后的密码
     @staticmethod

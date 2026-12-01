@@ -361,6 +361,88 @@ def cache_flush(app=None) -> int:
     return cache_delete_pattern('*', app=app)
 
 
+# ── 缓存失效 ──────────────────────────────────────────────────────────
+
+# 数据类缓存的四种前缀（不含 CACHE_KEY_PREFIX 与尾部通配符）。
+# 指标命名空间 cache:metrics:* 故意不在此列，因此手动清缓存不会误删指标。
+DATA_PREFIXES = {
+    'products': 'products:',
+    'categories': 'categories:',
+    'banners': 'banners:',
+    'users': 'user:',
+}
+
+# 各资源失效到的分组（一次数据变更往往牵连多组）
+RESOURCE_GROUPS = {
+    'product': ('products',),
+    'category': ('categories', 'products'),
+    'banner': ('banners',),
+    'user': ('users',),
+}
+
+
+def invalidate_group(group: str, app=None) -> int:
+    """按分组名删除缓存，返回删除数量。
+
+    :param group: DATA_PREFIXES 中的分组名，如 'products'
+    """
+    prefix = DATA_PREFIXES.get(group)
+    if prefix is None:
+        raise ValueError('unknown cache group: {0}'.format(group))
+    return cache_delete_pattern(prefix + '*', app=app)
+
+
+def invalidate_products(app=None) -> int:
+    """商品变更：详情、列表、按类别全量、热门榜单都受影响。"""
+    return invalidate_group('products', app=app)
+
+
+def invalidate_categories(app=None) -> int:
+    """分类变更：分类本身 + 商品列表(按 category_id 分组)。"""
+    removed = invalidate_group('categories', app=app)
+    removed += invalidate_group('products', app=app)
+    return removed
+
+
+def invalidate_banners(app=None) -> int:
+    return invalidate_group('banners', app=app)
+
+
+def invalidate_user(uid, app=None) -> int:
+    """只失效指定用户的缓存负载，绝不影响其他用户。"""
+    if uid is None:
+        return 0
+    return cache_delete_pattern('user:{0}:*'.format(uid), app=app)
+
+
+def invalidate_models(*model_names, app=None) -> int:
+    """按模型名批量失效；供 flask-admin 钩子与 CMS 接口复用。
+
+    未知模型名直接忽略，保证钩子幂等且不会因新模型报错。
+    """
+    removed = 0
+    seen = set()
+    for name in model_names:
+        for group in RESOURCE_GROUPS.get(name.lower(), ()):
+            if group in seen:
+                continue
+            seen.add(group)
+            removed += invalidate_group(group, app=app)
+    return removed
+
+
+def flush_data_cache(app=None) -> int:
+    """清除全部数据缓存，但保留指标命名空间。
+
+    显式遍历 DATA_PREFIXES，而不是依赖 CACHE_KEY_PREFIX 的前缀匹配，
+    这样即使将来指标命名空间改动，也不会被误清。
+    """
+    removed = 0
+    for group in DATA_PREFIXES:
+        removed += invalidate_group(group, app=app)
+    return removed
+
+
 # ── 请求上下文与负载序列化 ────────────────────────────────────────────
 
 def request_host() -> str:
