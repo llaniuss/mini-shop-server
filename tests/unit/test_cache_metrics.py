@@ -469,6 +469,10 @@ def _load_cms_module(cache_module, token_stub=None):
     error_code_mod.Success = Success
 
     docs_mod = types.ModuleType('app.extensions.api_docs.cms.cache')
+    # 路由装饰器会读取这些描述文案
+    docs_mod.cache_stats_note = 'stats note'
+    docs_mod.clear_cache_note = 'clear note'
+    docs_mod.clear_cache_metrics_note = 'metrics note'
 
     class _Req:
         args = {}

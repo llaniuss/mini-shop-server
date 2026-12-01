@@ -16,14 +16,15 @@ api = Redprint(name='category', module='产品类别', api_doc=api_doc)
 
 
 @api.route('/all', methods=['GET'])
-@api.doc()
+@api.doc(description=api_doc.get_all_category_note)
 def get_all_category():
     '''查询所有「产品类别」'''
     return Success(CategoryDao.get_all())
 
 
 @api.route('/list', methods=['GET'])
-@api.doc(args=['g.query.page', 'g.query.size'], auth=True)
+@api.doc(args=['g.query.page', 'g.query.size'], auth=True,
+         description=api_doc.get_category_list_note)
 def get_category_list():
     '''查询「产品类别」列表'''
     page, size = paginate()
@@ -31,7 +32,7 @@ def get_category_list():
 
 
 @api.route('/<int:id>', methods=['GET'])
-@api.doc(args=['g.path.category_id'])
+@api.doc(args=['g.path.category_id'], description=api_doc.get_category_note)
 def get_category(id):
     '''查询类别'''
     return Success(CategoryDao.get_category(id=id))

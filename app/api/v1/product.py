@@ -26,7 +26,7 @@ def get_recent():
 
 
 @api.route('/all/by_category', methods=['GET'])
-@api.doc(args=['g.query.category_id'])
+@api.doc(args=['g.query.category_id'], description=api_doc.get_all_by_category_note)
 def get_all_by_category():
     '''查询类别下所有商品'''
     category_id = CategoryIDValidator().nt_data.category_id
@@ -34,7 +34,8 @@ def get_all_by_category():
 
 
 @api.route('/list/by_category', methods=['GET'])
-@api.doc(args=['g.query.page', 'g.query.size', 'g.query.category_id'], auth=True)
+@api.doc(args=['g.query.page', 'g.query.size', 'g.query.category_id'], auth=True,
+         description=api_doc.get_list_by_category_note)
 @auth.login_required
 def get_list_by_category():
     '''查询类别下商品列表'''
@@ -45,7 +46,7 @@ def get_list_by_category():
 
 
 @api.route('/<int:id>', methods=['GET'])
-@api.doc(args=['g.path.product_id'])
+@api.doc(args=['g.path.product_id'], description=api_doc.get_product_note)
 def get_product(id):
     '''查询商品'''
     product = ProductDao.get_product(id=id)

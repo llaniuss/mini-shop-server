@@ -35,8 +35,12 @@ class Redprint(_Redprint):
             'description': self.description
         }
 
-    def doc(self, args: list = [], auth: bool = False, body_desc: str = None):
-        '''应该对args分批处理, path, query, body'''
+    def doc(self, args: list = [], auth: bool = False, body_desc: str = None, description: str = None):
+        '''应该对args分批处理, path, query, body
+
+        :param description: 可选的接口描述(Swagger operation description)；
+                            仅追加到已生成的 specs，不影响自动推导的参数与安全定义
+        '''
 
         def decorator(f):
             if hasattr(self.api_doc, f.__name__):
@@ -48,6 +52,9 @@ class Redprint(_Redprint):
             else:
                 specs = SwaggerSpecs(args=args, api_doc=self.api_doc, body_desc=body_desc, auth=auth,
                                      tags=[self.tag['name']]).specs
+            # 追加接口描述；不覆盖 api_doc 中已有的描述
+            if description:
+                specs.setdefault('description', description)
             # 对f.__doc__处理
             if f.__doc__ and '\n' in f.__doc__:
                 f.__doc__ = f.__doc__.split('\n')[0]

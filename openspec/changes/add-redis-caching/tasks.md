@@ -25,7 +25,7 @@
 - [ ] 3.5 Cache authenticated user data for 1 hour keyed by user id in `app/core/token_auth.py`, and verify two users receive only their own entries and expiry reloads from the database
 - [ ] 3.6 Include the request host in keys for responses containing image URLs and verify the same endpoint served under two hosts returns host-correct URLs
 - [ ] 3.7 Derive the hot-product set from `SUM(order_product.count)` grouped by `product_id` over orders with `order_status` in `PAID (2)`/`DELIVERED (3)` (`app/libs/enums.py::OrderStatusEnum`) excluding soft-deleted rows, cache it under its own key with an extended TTL, fall back to `ProductDao.get_most_recent` when the set is empty, and verify a test creating a paid order picks that product into the hot set while seeded unpaid-only data yields the fallback list
-- [ ] 3.8 Update Swagger docs for each cached endpoint to state that responses may be served from cache and give the lifetime, and verify `/apidocs` renders the note
+- [x] 3.8 Update Swagger docs for each cached endpoint to state that responses may be served from cache and give the lifetime, and verify `/apidocs` renders the note
 
 ## 4. Invalidation
 
@@ -41,7 +41,7 @@
 - [x] 5.2 Log cache operations through the existing logger and throttle repeated degraded-mode messages, and verify log output shows one line per operation and no per-request flood while Redis is down
 - [x] 5.3 Add `GET /cms/cache/stats` returning hits, misses, ratio, and Redis availability, and verify it reports `available: false` with null counters when Redis is down and rejects non-admin callers
 - [x] 5.4 Verify counters survive a `products:list:*` group invalidation and a full data flush, and verify no `FLUSHDB`/`FLUSHALL` call exists in the implementation
-- [ ] 5.5 Document the cached endpoints' behavior and the stats/clear endpoints in `app/extensions/api_docs/`, and verify Swagger renders them
+- [x] 5.5 Document the cached endpoints' behavior and the stats/clear endpoints in `app/extensions/api_docs/`, and verify Swagger renders them
 
 ## 6. Verification
 

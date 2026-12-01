@@ -28,7 +28,7 @@ api = Redprint(name='cache', module='缓存管理', api_doc=api_doc, alias='cms_
 
 @api.route('', methods=['DELETE'])
 @api.route_meta(auth='清除缓存', module='缓存', mount=False)
-@api.doc(auth=True)
+@api.doc(auth=True, description=api_doc.clear_cache_note)
 @auth.admin_required
 def clear_cache():
     '''清除缓存(可按分组)，指标命名空间不受影响
@@ -79,7 +79,7 @@ def list_cache_groups():
 
 @api.route('/stats', methods=['GET'])
 @api.route_meta(auth='查询缓存统计', module='缓存', mount=False)
-@api.doc(auth=True)
+@api.doc(auth=True, description=api_doc.cache_stats_note)
 @auth.admin_required
 def cache_stats():
     '''缓存统计：命中/未命中/命中率/Redis 可用性
@@ -111,7 +111,7 @@ def cache_stats():
 
 @api.route('/metrics', methods=['DELETE'])
 @api.route_meta(auth='重置缓存指标', module='缓存', mount=False)
-@api.doc(auth=True)
+@api.doc(auth=True, description=api_doc.clear_cache_metrics_note)
 @auth.admin_required
 def clear_cache_metrics():
     '''重置命中/未命中计数（与清缓存相互独立）

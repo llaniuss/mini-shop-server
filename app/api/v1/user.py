@@ -22,7 +22,7 @@ api = Redprint(name='user', module='用户', api_doc=api_doc)
 
 
 @api.route('', methods=['GET'])
-@api.doc(auth=True)
+@api.doc(auth=True, description=api_doc.get_user_note)
 @auth.login_required
 def get_user():
     '''查询自身'''
