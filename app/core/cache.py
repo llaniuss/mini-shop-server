@@ -361,6 +361,54 @@ def cache_flush(app=None) -> int:
     return cache_delete_pattern('*', app=app)
 
 
+# ── 请求上下文与负载序列化 ────────────────────────────────────────────
+
+def request_host() -> str:
+    """当前请求的 host_url（已去掉末尾 '/'），用于包含图片 URL 的缓存键。
+
+    图片 URL 由 request.host_url 拼接（见 app/libs/url.py 与 EntityModel.get_url），
+    因此响应内容随 host 变化，key 必须带上它，否则会跨 host 串数据。
+    """
+    try:
+        from flask import request
+        host_url = request.host_url
+    except Exception:
+        return ''
+    # 与 EntityModel.get_url / local_asset_url 的处理保持一致
+    host_url = host_url.split(',')[-1] if ',' in host_url else host_url
+    return host_url[:-1] if host_url.endswith('/') else host_url
+
+
+def serialize_payload(obj):
+    """把对象序列化成 JSON 兼容结构，与响应体使用同一编码器。
+
+    ORM 实例不能直接进缓存（会脱离 session、字段可变），因此在这里用
+    Flask 的 json_encoder（app/core/json_encoder.py）转成 dict/list，
+    保证缓存内容与正常响应的 JSON 一致。
+    """
+    if obj is None:
+        return None
+    from flask.json import dumps
+    # dumps 会使用 current_app.json_encoder，与 Success → jsonify 的行为一致
+    return json.loads(dumps(obj))
+
+
+def cached_json(key, ttl, producer, app=None):
+    """读取/写入 JSON 负载；未命中或 Redis 不可用时调用 producer。
+
+    :param key: 已构造好的完整 key（调用方负责带上 host / 分页 / 用户等维度）
+    :param ttl: 过期秒数
+    :param producer: 无参可调用对象，返回待缓存对象（ORM 或普通结构均可）
+    """
+    found, value = _get_raw(key, app)
+    if found:
+        return value
+    result = serialize_payload(producer())
+    # 序列化失败（不可编码）时仍返回结果，只是不写缓存
+    cache_set(key, result, ttl=ttl, app=app)
+    return result
+
+
 # ── @cached 装饰器 ────────────────────────────────────────────────────
 
 def cached(ttl=300, key=None, key_builder=None, include_args=True):

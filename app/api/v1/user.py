@@ -9,7 +9,6 @@ from app.extensions.api_docs.redprint import Redprint
 from app.extensions.api_docs.v1 import user as api_doc
 from app.core.token_auth import auth
 from app.core.utils import get_request_args
-from app.models.user import User
 from app.dao.user import UserDao
 from app.dao.auth import AuthDao
 from app.dao.identity import IdentityDao
@@ -27,8 +26,7 @@ api = Redprint(name='user', module='用户', api_doc=api_doc)
 @auth.login_required
 def get_user():
     '''查询自身'''
-    user = User.get(id=g.user.id)
-    return Success(user)
+    return Success(UserDao.get_self_payload(uid=g.user.id))
 
 
 @api.route('', methods=['POST'])

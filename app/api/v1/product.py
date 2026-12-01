@@ -6,7 +6,6 @@
 from app.extensions.api_docs.redprint import Redprint
 from app.extensions.api_docs.v1 import product as api_doc
 from app.core.token_auth import auth
-from app.models.product import Product
 from app.dao.product import ProductDao
 from app.libs.error_code import Success
 from app.core.utils import paginate
@@ -31,10 +30,7 @@ def get_recent():
 def get_all_by_category():
     '''查询类别下所有商品'''
     category_id = CategoryIDValidator().nt_data.category_id
-    product_list = Product.query.filter_by(category_id=category_id).all()
-    return Success({
-        'items': product_list
-    })
+    return Success(ProductDao.get_all_by_category(c_id=category_id))
 
 
 @api.route('/list/by_category', methods=['GET'])

@@ -2,6 +2,7 @@
 """
   Created by Allen7D on 2020/4/16.
 """
+from app.core.cache import cached_json, make_key, request_host
 from app.core.db import db
 from app.libs.enums import ScopeEnum, ClientTypeEnum
 from app.models.user import User
@@ -154,3 +155,18 @@ class UserDao():
             'current_page': paginator.page,
             'items': paginator.items
         }
+
+    # 当前登录用户自身的响应负载（仅用于 GET /v1/user）
+    @staticmethod
+    def get_self_payload(uid):
+        '''按用户 id 缓存"我的资料"响应。
+
+        key 必须包含 uid 与 host：
+        - uid 保证不同用户的条目严格隔离；
+        - head_url 影响 avatar 等图片地址。
+        注意：这里只缓存响应负载，认证/鉴权使用的 User 对象不走缓存。
+        '''
+        key = make_key('user', uid, 'self', host=request_host())
+        from app.config.setting import CACHE_TTL_USER
+        return cached_json(key, CACHE_TTL_USER,
+                           lambda: User.query.filter_by(id=uid).first_or_404())

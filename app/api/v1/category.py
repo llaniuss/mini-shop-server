@@ -7,7 +7,7 @@ from app.extensions.api_docs.redprint import Redprint
 from app.extensions.api_docs.v1 import category as api_doc
 from app.core.token_auth import auth
 from app.core.utils import paginate
-from app.models.category import Category
+from app.dao.category import CategoryDao
 from app.libs.error_code import Success
 
 __author__ = 'Allen7D'
@@ -19,8 +19,7 @@ api = Redprint(name='category', module='产品类别', api_doc=api_doc)
 @api.doc()
 def get_all_category():
     '''查询所有「产品类别」'''
-    category_list = Category.query.all()
-    return Success(category_list)
+    return Success(CategoryDao.get_all())
 
 
 @api.route('/list', methods=['GET'])
@@ -28,21 +27,14 @@ def get_all_category():
 def get_category_list():
     '''查询「产品类别」列表'''
     page, size = paginate()
-
-    paginator = Category.query.filter_by().paginate(page=page, per_page=size, error_out=False)
-    return Success({
-        'total': paginator.total,
-        'current_page': paginator.page,
-        'items': paginator.items
-    })
+    return Success(CategoryDao.get_list(page=page, size=size))
 
 
 @api.route('/<int:id>', methods=['GET'])
 @api.doc(args=['g.path.category_id'])
 def get_category(id):
     '''查询类别'''
-    category = Category.get_or_404(id=id)
-    return Success(category)
+    return Success(CategoryDao.get_category(id=id))
 
 
 @api.route('', methods=['POST'])

@@ -3,11 +3,14 @@
   Created by Allen7D on 2020/4/16.
 """
 
-from sqlalchemy import desc
+from sqlalchemy import desc, func
 
+from app.core.cache import cached_json, make_key, request_host
 from app.core.db import db
 from app.models.product import Product
-from app.models.m2m import Product2Image
+from app.models.m2m import Product2Image, Order2Product
+from app.models.order import Order
+from app.libs.enums import OrderStatusEnum
 from app.libs.error_code import ProductException
 
 __author__ = 'Allen7D'
@@ -39,8 +42,14 @@ class ProductDao():
     # 获取某商品详情
     @staticmethod
     def get_product(id):
-        product = Product.get_or_404(id=id)
-        return product.hide('category_id')
+        '''按 id 查商品详情；命中缓存时不查库，未命中/Redis 不可用时回退数据库。
+
+        缓存 key 带上请求 host，因为 main_image / images 由 request.host_url 拼出。
+        '''
+        key = make_key('products', 'detail', id, host=request_host())
+        from app.config.setting import CACHE_TTL_PRODUCT_DETAIL
+        return cached_json(key, CACHE_TTL_PRODUCT_DETAIL,
+                           lambda: Product.get_or_404(id=id).hide('category_id'))
 
     # 查询某类别商品列表
     @staticmethod
@@ -51,6 +60,13 @@ class ProductDao():
         :param size:
         :return:
         '''
+        key = make_key('products', 'list', c_id, page=page, size=size, host=request_host())
+        from app.config.setting import CACHE_TTL_PRODUCT_LIST
+        return cached_json(key, CACHE_TTL_PRODUCT_LIST,
+                           lambda: ProductDao._query_list_by_category(c_id, page, size))
+
+    @staticmethod
+    def _query_list_by_category(c_id, page, size):
         paginator = Product.query \
             .filter_by(category_id=c_id) \
             .paginate(page=page, per_page=size, error_out=False)
@@ -59,6 +75,62 @@ class ProductDao():
             'current_page': paginator.page,
             'items': paginator.items
         }
+
+    # 查询某类别下所有商品(不分页)
+    @staticmethod
+    def get_all_by_category(c_id):
+        key = make_key('products', 'all', c_id, host=request_host())
+        from app.config.setting import CACHE_TTL_PRODUCT_LIST
+        return cached_json(key, CACHE_TTL_PRODUCT_LIST,
+                           lambda: {'items': Product.query.filter_by(category_id=c_id).all()})
+
+    # 热门商品 id：按订单明细数量求和, 仅统计已支付/已发货订单
+    @staticmethod
+    def get_hot_product_ids(limit=15):
+        '''按 Order2Product.count 汇总销量排序。
+
+        注意: Order2Product 继承 BaseModel(硬删除, 没有 delete_time 列),
+        因此这里只过滤 Order.delete_time, 不能对 order_product 用 delete_time。
+        '''
+        rows = db.session.query(
+            Order2Product.product_id,
+            func.sum(Order2Product.count).label('total')
+        ).join(
+            Order, Order.id == Order2Product.order_id
+        ).filter(
+            Order.order_status.in_([OrderStatusEnum.PAID.value, OrderStatusEnum.DELIVERED.value]),
+            Order.delete_time.is_(None)
+        ).group_by(
+            Order2Product.product_id
+        ).order_by(
+            func.sum(Order2Product.count).desc()
+        ).limit(limit).all()
+        return [row[0] for row in rows]
+
+    # 热门商品列表：无销量数据时回退到最新商品
+    @staticmethod
+    def get_hot_products(count=15):
+        key = make_key('products', 'hot', count=count, host=request_host())
+        from app.config.setting import CACHE_TTL_HOT_PRODUCT
+        return cached_json(key, CACHE_TTL_HOT_PRODUCT,
+                           lambda: ProductDao._query_hot_products(count))
+
+    @staticmethod
+    def _query_hot_products(count):
+        product_ids = ProductDao.get_hot_product_ids(limit=count)
+        if product_ids:
+            ordered = ProductDao._fetch_products_by_ids(product_ids)
+            if ordered:
+                return {'items': ordered}
+        # 没有任何符合条件的订单时, 回退到最新商品
+        return ProductDao.get_most_recent(count=count)
+
+    @staticmethod
+    def _fetch_products_by_ids(product_ids):
+        '''按 id 批量取商品, 并保持传入的顺序(销量序)。'''
+        products = Product.query.filter(Product.id.in_(product_ids)).all()
+        by_id = {p.id: p for p in products}
+        return [by_id[pid] for pid in product_ids if pid in by_id]
 
     # 排序商品图片
     @staticmethod
