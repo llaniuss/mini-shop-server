@@ -261,7 +261,7 @@ def _loads(text):
 # ── 底层操作（fail-open） ─────────────────────────────────────────────
 
 def _mark_ok(app):
-    state = _get_state(_resolve_app(app))
+    state = _get_state(_resolve_app(app), create=True)
     was_down = bool(state and state.get('available') is False)
     set_available(True, app)
     # 只在「由不可用恢复为可用」时记一条，避免每个请求刷屏
@@ -270,7 +270,8 @@ def _mark_ok(app):
 
 
 def _mark_failed(app):
-    state = _get_state(_resolve_app(app))
+    state = _get_state(_resolve_app(app), create=True)
+    # 未知状态也视为一次「可用 -> 不可用」的状态变化，首次失败要记一条
     was_ok = bool(state and state.get('available') is not False)
     set_available(False, app)
     if was_ok:

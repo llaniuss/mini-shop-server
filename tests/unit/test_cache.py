@@ -322,6 +322,32 @@ def test_flush_never_issues_flushdb_or_flushall(app, redis_client):
 
 # ── 优雅降级 ─────────────────────────────────────────────────────────
 
+class _RecordingLogger:
+    def __init__(self):
+        self.records = []
+
+    def debug(self, message, *a, **kw):
+        self.records.append(('debug', message))
+
+    def info(self, message, *a, **kw):
+        self.records.append(('info', message))
+
+    def warning(self, message, *a, **kw):
+        self.records.append(('warning', message))
+
+
+def test_degraded_state_is_logged_once_not_per_call(app, redis_client):
+    """2.2：Redis 不可用时只在状态变化时记一条，不随每次调用刷屏。"""
+    app.logger = _RecordingLogger()
+    redis_client.fail = True
+    key = cm.make_key('t')
+
+    for _ in range(5):
+        assert cm.cache_get(key, app=app) is None
+
+    degraded = [m for _lvl, m in app.logger.records if 'unavailable' in m]
+    assert len(degraded) == 1
+
 def test_all_operations_fail_open_when_redis_errors(app, redis_client):
     redis_client.fail = True
     key = cm.make_key('t')

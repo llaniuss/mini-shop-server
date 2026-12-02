@@ -153,6 +153,29 @@ def test_user_payload_owner_attr_map():
     assert owners['address'] == 'user_id'
 
 
+def test_model_view_hook_invalidates_mapped_group(monkeypatch):
+    """4.4：admin 钩子应把模型映射到正确的缓存分组。"""
+    import app.extensions.orm_admin.base as base
+
+    captured = []
+    monkeypatch.setattr(base, 'invalidate_models', lambda *names: captured.append(names))
+
+    Product = type('Product', (), {})
+    BannerItem = type('BannerItem', (), {})
+
+    class DummyView:
+        def __init__(self, model):
+            self.model = model
+
+        _model_group_names = base.ModelView._model_group_names
+
+    base.ModelView._invalidate_model(DummyView(Product), object())
+    base.ModelView._invalidate_model(DummyView(BannerItem), object())
+
+    assert ('product',) in captured
+    assert ('banner',) in captured
+
+
 # ── CMS 清除逻辑（直接调用 cache 层，验证分组行为） ───────────────────
 
 def test_clear_single_group_removes_only_that_group(app, client):
