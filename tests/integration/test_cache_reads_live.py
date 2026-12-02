@@ -12,6 +12,7 @@ Stage 6 —— 真实 PostgreSQL + Redis 下的缓存读取、指标、击穿保
 约定：所有直接调用缓存函数的代码都必须在 app context 内；
 测试自行清理数据，不依赖执行顺序；绝不使用 FLUSHDB/FLUSHALL。
 """
+import os
 import threading
 import time
 
@@ -262,6 +263,286 @@ def test_two_hosts_get_host_correct_image_urls(live_app):
     assert data_b['main_image'].startswith('http://b.example')
     # 两条 host 维度的 key 互不覆盖
     assert data_a['main_image'] != data_b['main_image']
+
+
+def test_theme_relation_change_invalidates_product_cache(live_app):
+    """Task 4.2：主题关联商品变更后，商品缓存应被清掉(真实 DB + Redis)。"""
+    from app.core.cache import cache_set, cache_get, cache_delete, make_key
+    from app.models.theme import Theme
+    from app.models.product import Product
+    from app.dao.theme import ThemeDao
+
+    with live_app.app_context():
+        theme = Theme.query.order_by(Theme.id).first()
+        if theme is None:
+            pytest.skip('缺少主题数据')
+        linked_ids = {p.id for p in theme.products}
+        candidate = next((p.id for p in Product.query.all() if p.id not in linked_ids), None)
+        if candidate is None:
+            pytest.skip('没有可追加的商品')
+        theme_id = theme.id
+
+    detail = make_key('products', 'detail', candidate, host=HOST)
+    listing = make_key('products', 'list', 3, page=1, size=10, host=HOST)
+    appended = False
+    try:
+        with live_app.app_context():
+            cache_set(detail, {'id': candidate})
+            cache_set(listing, {'items': [candidate]})
+            assert cache_get(detail) is not None
+
+            ThemeDao.append_product(theme_id, candidate)
+            appended = True
+
+            assert cache_get(detail) is None
+            assert cache_get(listing) is None
+
+            # 再次写入，验证「移除商品」同样会失效
+            cache_set(detail, {'id': candidate})
+            ThemeDao.delete_product(theme_id, candidate)
+            appended = False
+            assert cache_get(detail) is None
+    finally:
+        # 确保不留下脏关联
+        if appended:
+            with live_app.app_context():
+                try:
+                    ThemeDao.delete_product(theme_id, candidate)
+                except Exception:
+                    pass
+        with live_app.app_context():
+            cache_delete(detail, listing)
+
+
+def _admin_user_id(live_app, account='super@qq.com'):
+    from app.models.identity import Identity
+    with live_app.app_context():
+        identity = Identity.query.filter_by(identifier=account).first()
+        if identity is None:
+            pytest.skip('缺少测试账号 {0}'.format(account))
+        return identity.user_id
+
+
+# ── 3.5 认证用户数据缓存 ─────────────────────────────────────────────
+
+def test_auth_user_cache_populated_and_invalidated(live_app, api_client, admin_token):
+    from app.core.cache import cache_get, cache_delete, make_key
+    from app.models.user import User
+
+    uid = _admin_user_id(live_app)
+    key = make_key('user', uid, 'auth')
+    headers = _auth_header(admin_token)
+
+    with live_app.app_context():
+        cache_delete(key)
+        original = User.query.filter_by(id=uid).first()
+        original_nickname = original.nickname
+
+    try:
+        # 第一次请求把认证用户写入缓存
+        assert api_client.get('/v1/user', headers=headers).status_code == 200
+        with live_app.app_context():
+            cached = cache_get(key)
+        assert cached is not None
+        assert cached['id'] == uid
+
+        # 更新资料后，该用户的认证缓存应被立即清掉
+        new_nick = 'auth-cache-{0}'.format(os.getpid())
+        assert api_client.put('/v1/user', headers=headers,
+                              json={'nickname': new_nick}).status_code in (200, 201)
+        with live_app.app_context():
+            assert cache_get(key) is None
+
+        # 再读应拿到新值，并重新填充缓存
+        rv = api_client.get('/v1/user', headers=headers)
+        assert rv.get_json()['data']['nickname'] == new_nick
+        with live_app.app_context():
+            assert cache_get(key)['nickname'] == new_nick
+    finally:
+        with live_app.app_context():
+            user = User.query.filter_by(id=uid).first()
+            if user is not None:
+                user.update(nickname=original_nickname)
+            cache_delete(key)
+
+
+def test_auth_user_cache_expiry_reloads_from_database(live_app, api_client, admin_token):
+    from app.core.cache import cache_set, cache_get, cache_expire, cache_delete, make_key
+
+    uid = _admin_user_id(live_app)
+    key = make_key('user', uid, 'auth')
+    headers = _auth_header(admin_token)
+
+    try:
+        with live_app.app_context():
+            # 写入一个明显过期的伪造值，再让它在 1 秒后过期
+            cache_set(key, {'id': uid, 'nickname': 'STALE-CACHE-VALUE',
+                            'auth': 1, 'group_id': None})
+            cache_expire(key, 1)
+        time.sleep(1.3)
+        with live_app.app_context():
+            assert cache_get(key) is None
+
+        # 过期后请求应回到数据库加载，而不是返回伪造值
+        rv = api_client.get('/v1/user', headers=headers)
+        assert rv.status_code == 200
+        assert rv.get_json()['data']['nickname'] != 'STALE-CACHE-VALUE'
+    finally:
+        with live_app.app_context():
+            cache_delete(key)
+
+
+# ── 3.7 热门商品 ─────────────────────────────────────────────────────
+
+def test_hot_products_endpoint_is_cached(live_app, api_client):
+    from app.core.db import db
+
+    _clear(live_app)
+
+    first = api_client.get('/v1/product/hot?count=5')
+    assert first.status_code == 200
+    items = first.get_json()['data']['items']
+    assert isinstance(items, list) and len(items) <= 5
+
+    with live_app.app_context():
+        with count_statements(db) as stmts:
+            second = api_client.get('/v1/product/hot?count=5')
+
+    assert second.status_code == 200
+    assert second.get_json() == first.get_json()
+    # 第二次完全由缓存提供，不再查 product 表
+    assert count_selects(stmts, table='product') == 0
+
+
+def test_hot_products_falls_back_to_recent_when_no_paid_orders(live_app):
+    """种子数据没有已支付订单，热门榜单应回退为最近商品。"""
+    from app.dao.product import ProductDao
+
+    with live_app.app_context():
+        result = ProductDao._query_hot_products(5)
+        recent = ProductDao.get_most_recent(5)
+    assert [p.id for p in result['items']] == [p.id for p in recent['items']]
+
+
+def test_paid_order_promotes_product_into_hot_set(live_app):
+    """创建一笔已支付订单后，其商品应进入热门集合(按销量排序)。"""
+    from app.core.db import db
+    from app.core.cache import invalidate_products
+    from app.models.order import Order
+    from app.models.m2m import Order2Product
+    from app.dao.product import ProductDao
+    from app.libs.enums import OrderStatusEnum
+
+    probe_product_id = 5
+    order_id = None
+    try:
+        with live_app.app_context():
+            order = Order()
+            order.order_no = 'cache-hot-{0}'.format(os.getpid())
+            order.user_id = 1
+            order.order_status = OrderStatusEnum.PAID.value
+            order.total_count = 1000
+            order.total_price = 1.0
+            db.session.add(order)
+            db.session.commit()
+            order_id = order.id
+
+            db.session.add(Order2Product(order_id=order_id,
+                                         product_id=probe_product_id,
+                                         count=1000))
+            db.session.commit()
+
+            hot_ids = ProductDao.get_hot_product_ids(limit=5)
+            assert hot_ids, '已支付订单应产生热门商品'
+            assert hot_ids[0] == probe_product_id
+
+            hot = ProductDao._query_hot_products(5)
+            assert [p.id for p in hot['items']][0] == probe_product_id
+    finally:
+        with live_app.app_context():
+            if order_id is not None:
+                for line in Order2Product.query.filter_by(order_id=order_id).all():
+                    db.session.delete(line)
+                order = Order.query.get(order_id)
+                if order is not None:
+                    order.hard_delete()
+                db.session.commit()
+            invalidate_products()
+
+
+# ── 4.2 / 6.4 商品更新与 Flask-Admin 失效 ────────────────────────────
+
+def test_product_update_via_api_invalidates_and_returns_fresh(live_app, api_client, admin_token):
+    from app.core.cache import cache_get, cache_delete, make_key
+    from app.models.product import Product
+
+    with live_app.app_context():
+        product = Product.query.get(1)
+        if product is None:
+            pytest.skip('缺少商品数据')
+        original_name = product.name
+
+    detail = make_key('products', 'detail', 1, host=HOST)
+    headers = _auth_header(admin_token)
+    new_name = 'api-update-{0}'.format(os.getpid())
+    try:
+        # 先建立缓存
+        assert api_client.get('/v1/product/1').status_code == 200
+        with live_app.app_context():
+            assert cache_get(detail) is not None
+
+        rv = api_client.put('/v1/product/1', headers=headers, json={'name': new_name})
+        assert rv.status_code in (200, 201)
+
+        with live_app.app_context():
+            assert cache_get(detail) is None
+
+        fresh = api_client.get('/v1/product/1')
+        assert fresh.get_json()['data']['name'] == new_name
+    finally:
+        with live_app.app_context():
+            product = Product.query.get(1)
+            if product is not None:
+                product.update(name=original_name)
+            cache_delete(detail)
+
+
+def test_admin_model_view_edit_invalidates_product_cache(live_app, api_client):
+    """6.4：通过 Flask-Admin 的 ModelView 钩子修改商品后，缓存应失效。"""
+    from app.core.cache import cache_get, cache_delete, make_key
+    from app.core.db import db
+    from app.models.product import Product
+    from app.extensions.orm_admin.model_views.product import ProductView
+
+    with live_app.app_context():
+        product = Product.query.get(1)
+        if product is None:
+            pytest.skip('缺少商品数据')
+        original_name = product.name
+
+    detail = make_key('products', 'detail', 1, host=HOST)
+    new_name = 'admin-edit-{0}'.format(os.getpid())
+    try:
+        assert api_client.get('/v1/product/1').status_code == 200
+        with live_app.app_context():
+            assert cache_get(detail) is not None
+
+            view = ProductView(Product, db.session)
+            product = Product.query.get(1)
+            product.update(name=new_name)  # 模拟管理端保存并提交
+            view.after_model_change(form=None, model=product, is_created=False)
+
+            # 钩子应清掉商品缓存
+            assert cache_get(detail) is None
+
+        fresh = api_client.get('/v1/product/1')
+        assert fresh.get_json()['data']['name'] == new_name
+    finally:
+        with live_app.app_context():
+            product = Product.query.get(1)
+            if product is not None:
+                product.update(name=original_name)
+            cache_delete(detail)
 
 
 # ── CMS 统计 ─────────────────────────────────────────────────────────

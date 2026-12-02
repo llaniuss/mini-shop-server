@@ -5,7 +5,7 @@
 """
 
 from flask import request
-from wtforms import BooleanField, StringField, IntegerField, PasswordField, FileField, FieldList
+from wtforms import BooleanField, StringField, IntegerField, FloatField, PasswordField, FileField, FieldList
 from wtforms.validators import DataRequired, ValidationError, length, Email, Regexp, EqualTo, Optional, \
     NumberRange
 
@@ -273,6 +273,46 @@ class ReorderValidator(BaseValidator):
         if not self.isPositiveInteger(id):
             raise ValidationError(message='ID 必须为正整数')
         self.dest_order.data = int(id)
+
+
+# 商品更新：所有字段都是可选的，只更新请求中出现的字段。
+# 注意：本项目用 data=(不是 formdata) 构造表单，Optional() 会因 raw_data 为空
+# 而直接停止校验链，所以这里改为显式的 validate_* 方法，风格与其它校验器一致。
+class UpdateProductValidator(BaseValidator):
+    name = StringField('商品名称')
+    price = FloatField('价格(单位:分)')
+    stock = IntegerField('库存量')
+    summary = StringField('摘要')
+    category_id = IntegerField('所属类别id')
+
+    def validate_name(self, value):
+        if value.data is not None and len(value.data) > 50:
+            raise ValidationError(message='商品名称长度不能超过50')
+
+    def validate_price(self, value):
+        if value.data is None:
+            return
+        if value.data < 0:
+            raise ValidationError(message='价格不能为负数')
+        self.price.data = float(value.data)
+
+    def validate_stock(self, value):
+        if value.data is None:
+            return
+        if value.data < 0:
+            raise ValidationError(message='库存量不能为负数')
+        self.stock.data = int(value.data)
+
+    def validate_summary(self, value):
+        if value.data is not None and len(value.data) > 50:
+            raise ValidationError(message='摘要长度不能超过50')
+
+    def validate_category_id(self, value):
+        if value.data is None:
+            return
+        if not self.isPositiveInteger(value.data):
+            raise ValidationError(message='category_id 必须为正整数')
+        self.category_id.data = int(value.data)
 
 
 ########## 订单相关 ##########

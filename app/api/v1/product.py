@@ -9,7 +9,9 @@ from app.core.token_auth import auth
 from app.dao.product import ProductDao
 from app.libs.error_code import Success
 from app.core.utils import paginate
-from app.validators.forms import CountValidator, CategoryIDValidator, ReorderValidator
+from app.validators.forms import (
+    CountValidator, CategoryIDValidator, ReorderValidator, UpdateProductValidator,
+)
 
 __author__ = 'Allen7D'
 
@@ -23,6 +25,14 @@ def get_recent():
     count = CountValidator().validate_for_api().count.data
     rv = ProductDao.get_most_recent(count=count)
     return Success(rv)
+
+
+@api.route('/hot', methods=['GET'])
+@api.doc(args=['count'], description=api_doc.get_hot_products_note)
+def get_hot_products():
+    '''热门商品(按销量，缺失时回退为最新商品)'''
+    count = CountValidator().validate_for_api().count.data
+    return Success(ProductDao.get_hot_products(count=count))
 
 
 @api.route('/all/by_category', methods=['GET'])
@@ -67,7 +77,9 @@ def create_product():
 @api.doc(args=['g.path.product_id'], auth=True)
 @auth.group_required
 def update_product(id):
-    '''更新商品'''
+    '''更新商品(仅更新传入的字段)'''
+    form = UpdateProductValidator().dt_data
+    ProductDao.update_product(id, **form)
     return Success(error_code=1)
 
 

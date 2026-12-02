@@ -3,7 +3,9 @@
   Created by Allen7D on 2018/12/4.
 """
 from app.core.swagger_filed import IntegerQueryFiled
-from app.config.setting import CACHE_TTL_PRODUCT_DETAIL, CACHE_TTL_PRODUCT_LIST
+from app.config.setting import (
+    CACHE_TTL_PRODUCT_DETAIL, CACHE_TTL_PRODUCT_LIST, CACHE_TTL_HOT_PRODUCT,
+)
 from app.extensions.api_docs.cache_note import cache_note
 
 __author__ = 'Allen7D'
@@ -33,4 +35,12 @@ get_all_by_category_note = cache_note(
     CACHE_TTL_PRODUCT_LIST,
     host_specific=True,
     invalidation='商品或分类变更成功后，该缓存会立即失效。',
+)
+
+get_hot_products_note = cache_note(
+    CACHE_TTL_HOT_PRODUCT,
+    host_specific=True,
+    invalidation='商品或分类变更成功后，热门榜单缓存会立即失效。',
+    limitations='热门榜单按已支付/已发货订单的销量汇总得出；当没有任何符合条件的订单时，'
+                '回退为最近上架的商品列表。榜单使用更长的缓存 TTL。',
 )

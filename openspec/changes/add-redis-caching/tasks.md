@@ -22,15 +22,15 @@
 - [x] 3.2 Cache product detail by id with a 10-minute TTL and verify repeated requests hit cache and unknown ids keep the not-found response without creating an entry
 - [x] 3.3 Cache category listing/detail and hierarchy with a 30-minute TTL, including the direct-query endpoints in `app/api/v1/category.py`, and verify cached responses match uncached ones including image links
 - [x] 3.4 Cache the active banner response (with items and images) with a 15-minute TTL and verify the cached payload matches the uncached payload
-- [ ] 3.5 Cache authenticated user data for 1 hour keyed by user id in `app/core/token_auth.py`, and verify two users receive only their own entries and expiry reloads from the database
+- [x] 3.5 Cache authenticated user data for 1 hour keyed by user id in `app/core/token_auth.py`, and verify two users receive only their own entries and expiry reloads from the database
 - [x] 3.6 Include the request host in keys for responses containing image URLs and verify the same endpoint served under two hosts returns host-correct URLs
-- [ ] 3.7 Derive the hot-product set from `SUM(order_product.count)` grouped by `product_id` over orders with `order_status` in `PAID (2)`/`DELIVERED (3)` (`app/libs/enums.py::OrderStatusEnum`) excluding soft-deleted rows, cache it under its own key with an extended TTL, fall back to `ProductDao.get_most_recent` when the set is empty, and verify a test creating a paid order picks that product into the hot set while seeded unpaid-only data yields the fallback list
+- [x] 3.7 Derive the hot-product set from `SUM(order_product.count)` grouped by `product_id` over orders with `order_status` in `PAID (2)`/`DELIVERED (3)` (`app/libs/enums.py::OrderStatusEnum`) excluding soft-deleted rows, cache it under its own key with an extended TTL, fall back to `ProductDao.get_most_recent` when the set is empty, and verify a test creating a paid order picks that product into the hot set while seeded unpaid-only data yields the fallback list
 - [x] 3.8 Update Swagger docs for each cached endpoint to state that responses may be served from cache and give the lifetime, and verify `/apidocs` renders the note
 
 ## 4. Invalidation
 
 - [x] 4.1 Implement the key convention helper and the invalidation helpers for `products:list:*`, `products:detail:*`, `categories:*`, `banners:*`, and `user:{uid}:*`, and verify unit tests assert exact patterns and per-user scoping
-- [ ] 4.2 Call invalidation from `ProductDao` (update, delete, reorder_image) and `ThemeDao` (append/delete product) after a successful commit, and verify integration tests show the read after write reflects the change
+- [x] 4.2 Call invalidation from `ProductDao` (update, delete, reorder_image) and `ThemeDao` (append/delete product) after a successful commit, and verify integration tests show the read after write reflects the change
 - [x] 4.3 Call invalidation from `UserDao` write paths (including password change and delete) and from `BannerDao`/category writes, and verify a user's cached entry is removed while other users' entries remain
 - [x] 4.4 Hook `app/extensions/orm_admin/base.py::ModelView` to invalidate the mapped groups on `after_model_change`/`after_model_delete`, and verify an admin edit invalidates the group
 - [x] 4.5 Add `app/api/cms/cache.py` with an administrator-only group/whole flush route guarded by `@auth.admin_required` and `@api.route_meta(..., mount=False)` like `app/api/cms/admin.py`, register it in `ALL_RP_API_LIST`, and verify a non-admin is rejected, group clearing leaves other groups intact, and flush removes every data prefix without a server-wide wipe
@@ -48,7 +48,7 @@
 - [x] 6.1 Run `uv run pytest` with PostgreSQL and Redis available and verify all tests pass, reporting any failures honestly
 - [x] 6.2 Run the suite with Redis stopped and verify cached endpoints still return correct data and the degradation tests pass
 - [x] 6.3 Measure response time for a cached endpoint (warm vs cold) and verify at least a 50% reduction, recording the numbers
-- [ ] 6.4 Verify invalidation end-to-end: change a product via the API and via the admin interface, then confirm both reads return fresh data
+- [x] 6.4 Verify invalidation end-to-end: change a product via the API and via the admin interface, then confirm both reads return fresh data
 
 ## Workflow follow-up
 

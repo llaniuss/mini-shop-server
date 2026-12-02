@@ -22,8 +22,21 @@ class ProductDao():
         pass
 
     @staticmethod
-    def update_product():
-        pass
+    def update_product(id, **fields):
+        '''按 id 更新商品；仅更新传入的字段，提交成功后失效商品缓存。
+
+        :param id: 商品 id
+        :param fields: 允许更新的字段(name/price/stock/summary/category_id)
+        :return: 更新后的商品对象
+        '''
+        product = Product.get_or_404(id=id)
+        if not fields:
+            return product
+        with db.auto_commit():
+            product.update(commit=False, **fields)
+        # 只有提交成功才会执行到这里；回滚会抛出，缓存保持原样
+        invalidate_products()
+        return product
 
     @staticmethod
     def delete_product(id):
